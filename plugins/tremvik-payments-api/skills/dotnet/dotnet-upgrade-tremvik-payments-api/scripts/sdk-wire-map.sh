@@ -2,7 +2,7 @@
 # sdk-wire-map.sh - map code that calls an API without this SDK onto the SDK, by what goes over the wire.
 #
 # Use it when the code you move onto the SDK names none of the SDK's types yet: it calls the API through its own
-# HTTP client, or through another SDK. (sdk-upgrade-diff.sh finds SDK files by type name, so it finds nothing in
+# HTTP client. (sdk-upgrade-diff.sh finds SDK files by type name, so it finds nothing in
 # such code.) It knows nothing about any one API. It reads the routes and JSON field names your code uses, finds
 # the SDK operations and records with the same routes and wire names, and writes what your code has to meet at
 # that SDK version, to read before editing. It assumes the APIMatic C# SDK layout: a folder <Name>/ with Core/ and
@@ -26,10 +26,9 @@
 #
 # Reads from --out, when you wrote them (one entry per line, lines that start with '#' are skipped):
 #   wire-names.txt      JSON field names your code sends or reads that the script cannot see: code that builds JSON
-#                       without [JsonProperty("...")] or [JsonPropertyName("...")] attributes, or that goes through
-#                       another SDK.
-#   wire-values.txt     string values your code compares or sends that the script cannot see (enum members of
-#                       another SDK, written as the wire value: card-payment).
+#                       without [JsonProperty("...")] or [JsonPropertyName("...")] attributes.
+#   wire-values.txt     string values your code compares or sends that the script cannot see (written as the
+#                       wire value: card-payment).
 #   wire-routes-in.txt  "<METHOD> <route>" for calls the script cannot see: POST /payments/{id}/refunds
 #
 # Writes to --out (the summary it prints says what to do with each file):
@@ -525,7 +524,7 @@ Check, then act:
   used-files.txt        $n_used SDK files. Add any file your code reaches that is missing, with a '#' reason line above it
 EOF
 if [ "$n_routes" = 0 ]; then
-  echo "WARNING: found no API route in your code. If it builds routes another way, or calls another SDK, write"
+  echo "WARNING: found no API route in your code. If it builds routes another way, write"
   echo "  \"<METHOD> <route>\" lines in $out/wire-routes-in.txt and run the same line again."
 fi
 if [ "$n_wire" = 0 ]; then

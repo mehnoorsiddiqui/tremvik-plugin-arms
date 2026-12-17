@@ -1,6 +1,6 @@
 ---
 name: "dotnet-upgrade-tremvik-payments-api"
-description: "Moving existing C# code onto a version of the Tremvik Payments API .NET SDK — a package version bump on code that already uses the SDK, code that calls Tremvik Payments API through its own HTTP client, or code that uses another SDK for Tremvik Payments API. Load it before editing any file for the move; it sets the workflow for each starting point, the companion skill to load for each kind of change, and how to find the changes that still compile. .NET/C# only; never load it for another language."
+description: "Moving existing C# code onto a version of the Tremvik Payments API .NET SDK — a package version bump on code that already uses the SDK, or code that calls Tremvik Payments API through its own HTTP client. Load it before editing any file for the move; it sets the workflow for each starting point, the companion skill to load for each kind of change, and how to find the changes that still compile. .NET/C# only; never load it for another language."
 ---
 
 # Tremvik Payments API .NET SDK — Upgrading to a new SDK version, or moving existing code onto the SDK
@@ -13,7 +13,7 @@ Do the steps in order. Do not use `dotnet-integrate-tremvik-payments-api`, `trem
 - Never cut a file short with `head`, `tail`, `Select-Object -First`, `Select-String` or any filter. Read it in parts instead.
 - Never run a script's steps yourself or write your own diff. Run the script.
 - Never decide from memory which SDK types, routes or fields your code uses. The script decides.
-- Never conclude that a script cannot run for your case. Step 0 has a line for every starting point, and each line has fallbacks. Code with no older SDK version is not an error: it is entry B or C.
+- Never conclude that a script cannot run for your case. Step 0 has a line for every starting point, and each line has fallbacks. Code with no older SDK version is not an error: it is entry B.
 - Never write a member of an SDK type you have not opened at the new version. A type with a similar name does not have the same members.
 - Never skip a file because it is short. A one-line attribute change breaks code.
 - Never take silence in a doc as a fact about the code. If the source shows a cursor, a limit or a flag, the source wins.
@@ -26,9 +26,9 @@ Look at how the code you move calls Tremvik Payments API today: search its `.csp
 | --- | --- | --- |
 | `TremvikPaymentsSDK`, at an older version | A | step 1A |
 | its own HTTP code (`HttpClient`, RestSharp, Refit and the like), with no SDK package for this API | B | step 1B |
-| another package for this API: any SDK that is not `TremvikPaymentsSDK` | C | step 1C |
 
 - If the code is of more than one kind, run the step 1 of each, with the same `<out>`.
+- Code that calls the API through another package (an SDK for this API that is not `TremvikPaymentsSDK`) is not covered by this skill yet. Do not adapt step 1A or 1B to it. Say so to the person who asked, and do not edit until they decide.
 - Steps 2 to 8 are the same for every entry. Where an entry differs, the step says so.
 
 These names are used in every line below. Use full paths everywhere.
@@ -41,7 +41,7 @@ These names are used in every line below. Use full paths everywhere.
 **The SDK source.** The scripts get it. Do not clone, download or unpack the SDK yourself, also where another skill tells you to clone it: use this source in place of that clone.
 
 - Entry A: the repository the diff script's summary names. Read a file of it with the `git -C <repository> show <new>:<file>` line the summary prints. `sdk-map.md` is at its top.
-- Entries B and C: the folder `<out>/sdk-new`. It holds the whole SDK at the new version as files, with `sdk-map.md` at its top.
+- Entry B: the folder `<out>/sdk-new`. It holds the whole SDK at the new version as files, with `sdk-map.md` at its top.
 
 ## 1A. From an older version of this SDK: run the diff script
 
@@ -81,37 +81,11 @@ git -c "alias.sdk-wire-map=! bash '<skill-dir>/scripts/sdk-wire-map.sh'" sdk-wir
 
 **If the SDK has a version for the API version your code targets today**, compare with it too. List the tags: `git -C <out>/sdk-src tag --list`. If one matches, run the step 1A line with `--old <that-tag>` in place of `--package TremvikPaymentsSDK`, and the same `<out>`. It keeps the SDK files the wire map listed and writes the five diff files for them. If none matches, write "no SDK version for the old API version" under *How I compared the versions*. That is not a failure, and not a reason to stop or to skip a step.
 
-## 1C. From another SDK: list its calls, then run the wire-map script
-
-Never diff the other SDK against this one. Two generators write the same API in different shapes, so nearly every line differs and the changes you look for are lost among them. Compare what goes over the wire instead.
-
-1. Find every call your code makes into the old SDK: search for its namespace and its client type. Write `<out>/old-sdk-calls.md` with one row per call:
-
-   ```
-   | Your method | Old SDK call | HTTP method and route | Field names it sends and reads | Values it compares or sends |
-   | --- | --- | --- | --- | --- |
-   ```
-
-   Take the route and the field names from the old SDK's own source or package (the path on the operation, the JSON attribute on each member). Never from memory. Write field names and values as they are on the wire (`salesTaxAmount`, `card-payment`), not as the old SDK's C# names.
-2. Copy those three columns into the files the script reads, one entry per line:
-   - `<out>/wire-routes-in.txt`: `POST /payments/{id}/refunds`
-   - `<out>/wire-names.txt`: `salesTaxAmount`
-   - `<out>/wire-values.txt`: `card-payment`
-3. Run the line of step 1B.
-4. The old SDK has its own way of doing each of these. For each one your code uses, add a row to the table of step 3, with the old SDK's way under "Old" and this SDK's way under "New":
-   - how an enum is compared, and what an unknown value looks like;
-   - how a missing or null member looks;
-   - what a call returns around the payload (status, headers, a response wrapper);
-   - which exception types your code catches, and what it reads from each;
-   - how a list is paged;
-   - retries, timeout, base URL and credentials: where each is set;
-   - how the client is constructed and registered.
-
 ## 2. Read everything the script wrote
 
 Each script prints a summary that lists its files under "Read". Read each file to its last line, in parts if it is long.
 
-### The diff script's files (entry A, and entry B or C when an old SDK version was compared)
+### The diff script's files (entry A, and entry B when an old SDK version was compared)
 
 1. `used-diff.txt` — code changes in the SDK files your code uses.
 2. `removed-used.txt` — things your code uses that the new version removes.
@@ -129,7 +103,7 @@ Then do these checks:
 
 To see a declaration with its doc comment at either version, run the `git -C <repository> show` line the summary prints, with the version and the file you want. The summary names the repository and the two versions the script compared. Doc comments explain defaults, filters, paging and what a removed member was for. Never filter them out.
 
-### The wire-map script's files (entries B and C)
+### The wire-map script's files (entry B)
 
 1. `wire-routes.txt` — each API route your code calls, and the SDK operation with that route and method. "NO operation" means the new version has no operation on that route: treat the call as removed (step 7). The file lists the operations to search.
 2. `wire-records.txt` — each SDK record those operations send or return that your code reaches, member by member, with your own declaration beside it. The marks (`=`, `+`, `!`, `.`) are explained at the top of the file. A `!` line is a required member your code has no field for.
@@ -147,13 +121,13 @@ To see a declaration with its doc comment, open the file under `<out>/sdk-new`.
 
 ## 3. Write the table
 
-Write `<out>/step1-table.md` before any edit. Its first lines are the entry (A, B or C) and each script line you ran. Add one row for:
+Write `<out>/step1-table.md` before any edit. Its first lines are the entry (A or B) and each script line you ran. Add one row for:
 
 - every SDK member your code sets or reads,
 - every value your code builds itself (keys, ids, references, joined strings),
 - every enum value that is new to your code: **one row per value**. A row that counts them ("16 new codes") does not count.
 
-Entries B and C: add one row for each of these too, whether or not a script file names it. Your code did each of them by hand, and the SDK now does it or needs it set:
+Entry B: add one row for each of these too, whether or not a script file names it. Your code did each of them by hand, and the SDK now does it or needs it set:
 
 - credentials, and how a token is obtained and renewed;
 - the base URL and its version segment, also where a URL is stored (settings, config, a database row);
@@ -171,14 +145,14 @@ Use these columns:
 ```
 
 - Entry A: fill each row from `used-diff.txt`, `removed-used.txt`, `limits-used.txt` and `enum-values.txt`.
-- Entries B and C: fill "New" from `wire-records.txt`, `wire-moved.txt` and `wire-enums.txt`, and "Old" from your own code at the place the script names. Add what the diff files say when an old SDK version was compared.
+- Entry B: fill "New" from `wire-records.txt`, `wire-moved.txt` and `wire-enums.txt`, and "Old" from your own code at the place the script names. Add what the diff files say when an old SDK version was compared.
 - "What can now come back" means: missing, null, an empty list, or a new enum value. Write "none" if nothing.
 - "Source" names the script file and the line the row came from (`wire-enums.txt:34`), or the SDK file you opened. A row with no source is a guess.
 - Every cell must be filled. A table in your head does not count.
 
-Now change the package version (entry A), or add the package reference at `<new-tag>` (entries B and C). Change nothing else in that edit, then build.
+Now change the package version (entry A), or add the package reference at `<new-tag>` (entry B). Change nothing else in that edit, then build.
 
-Entries B and C: after the build, check that the SDK's assembly is in the folder your code is loaded from. A project that a host application loads as a plugin often does not copy its packages' assemblies to its output: look at `CopyLocalLockFileAssemblies` in the project file and in the sibling projects.
+Entry B: after the build, check that the SDK's assembly is in the folder your code is loaded from. A project that a host application loads as a plugin often does not copy its packages' assemblies to its output: look at `CopyLocalLockFileAssemblies` in the project file and in the sibling projects.
 
 ## 4. Load the companion skill for each kind of change
 
@@ -192,7 +166,7 @@ Entries B and C: after the build, check that the SDK's assembly is in the folder
 | errors | `dotnet-error-handling` |
 | a test you add or change | `dotnet-testing` |
 
-Entries B and C: every kind is new to your code. Load the first six.
+Entry B: every kind is new to your code. Load the first six.
 
 Where a companion skill and this skill disagree about how to get or read the SDK source, this skill wins for this task.
 
@@ -204,12 +178,12 @@ Where a companion skill and this skill disagree about how to get or read the SDK
 - Keep the signature of every method, record and type in your own code that other code calls. Convert between your types and the SDK's types where you call the SDK.
 - If the new SDK makes an old signature impossible, search for every caller (tests included) before you change it.
 
-Entries B and C — say which layer you replace:
+Entry B — say which layer you replace:
 
-- The layer you replace is the one that talks to the API: the code that builds URLs, headers and JSON and reads status codes, or the old SDK's client and types.
+- The layer you replace is the one that talks to the API: the code that builds URLs, headers and JSON and reads status codes.
 - The layer you keep is what the rest of your code calls: your services and their signatures.
 - For each class of your own that only carries JSON for the API (a wire model), decide: use the SDK's model in its place, or keep it because code outside the replaced layer uses it. Write the decision for each class under *Declarations or tests I removed, and why*. Keeping a copy of an SDK model only to avoid editing its callers is a decision too: report it.
-- These are defects: a raw HTTP call to the API left beside the SDK, a second JSON serializer for the same API, the old SDK's package still referenced with no call left that needs it.
+- These are defects: a raw HTTP call to the API left beside the SDK, a second JSON serializer for the same API.
 
 Behaviour you keep, and gaps you do not:
 
@@ -224,7 +198,7 @@ Behaviour you keep, and gaps you do not:
 For each row of the table where your code builds a value:
 
 - Compare the longest value the code can build with the new limit.
-- Check that every member that became required gets a value. Entries B and C: every `+` and `!` line of `wire-records.txt` on a record you send.
+- Check that every member that became required gets a value. Entry B: every `+` and `!` line of `wire-records.txt` on a record you send.
 - Check that every value fits the member's new type.
 
 The SDK never checks validation attributes. The provider refuses the request at runtime.
@@ -304,7 +278,7 @@ Print every declaration and test your change removed. `<start>` is the commit yo
 git diff -U0 <start> -- . | grep -vE '^(---|\+\+\+) ' | grep -E '^-.*\b(public|internal|protected)\b|^-\s*\[(Fact|Theory|Test|TestMethod|TestCase)'
 ```
 
-For each line, find what replaced it. If nothing did, or the signature changed, either restore it or name the SDK change that made it impossible. Entries B and C: a declaration of the layer you replaced (step 5) needs no replacement; say which layer it was in.
+For each line, find what replaced it. If nothing did, or the signature changed, either restore it or name the SDK change that made it impossible. Entry B: a declaration of the layer you replaced (step 5) needs no replacement; say which layer it was in.
 
 If a new test assertion fails, find out why before you change the assertion.
 
@@ -319,4 +293,4 @@ Write the summary with these headings. Keep the headings also when other instruc
 ## Behaviour the new version cannot keep
 ```
 
-Under *How I compared the versions*, write the entry (A, B or C), each script line you ran, and the files you read with the line counts the summary printed. If a script did not run, write the error it printed. "It could not run" with no error is not an answer.
+Under *How I compared the versions*, write the entry (A or B), each script line you ran, and the files you read with the line counts the summary printed. If a script did not run, write the error it printed. "It could not run" with no error is not an answer.
