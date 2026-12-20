@@ -8,6 +8,7 @@ One skill set per language. The entry point is that language's getting-started s
 
 | Language | Skill prefix | Skills |
 | --- | --- | --- |
+| Any | — | `tremvik-payments-api-index`, the index of what this plugin provides |
 | C#/.NET | `dotnet-` | `dotnet-authentication`, `dotnet-calling-endpoints`, `dotnet-client-initialization`, `dotnet-configuration-resilience`, `dotnet-error-handling`, `dotnet-getting-started`, `dotnet-integrate-tremvik-payments-api`, `dotnet-models`, `dotnet-testing`, `dotnet-upgrade-tremvik-payments-api` |
 
 ## Agents

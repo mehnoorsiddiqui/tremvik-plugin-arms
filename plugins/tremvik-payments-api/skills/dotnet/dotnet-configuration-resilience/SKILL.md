@@ -144,7 +144,7 @@ transport failure or a timeout (see Notes). Four gaps remain:
   per-call side effect — an audit row, an outbound webhook, a metered charge — that a resend duplicates.
 - **"The SDK did not resend it" is not "the write did not happen."** A transport failure on a write leaves
   the outcome *unknown*: the bytes may have reached the provider before the socket died. No retry setting
-  solves that — see *A write whose outcome is unknown*.
+  solves that — see *A repeat, a race or a dropped call*.
 
 **Retries can be turned off per client or per call.** `RetryOptions.Disabled()` is
 `new RetryOptions { MaxRetries = 0 }`, and `new RequestOptions { MaxRetries = 0 }` does the same for one call.
@@ -184,8 +184,8 @@ The four, **weakest guarantee first** — so do not read the numbering as a reco
    treat it as absent until the provider documents that header name.
 2. **Reconcile after a failure** — on a transport failure on a write, re-read provider state to establish
    what actually happened instead of assuming nothing did. (Same reflex as an unreadable write response —
-   see `dotnet-error-handling`.) Detects a duplicate; does not prevent one. How: see *A write whose outcome
-   is unknown* below.
+   see `dotnet-error-handling`.) Detects a duplicate; does not prevent one. How: see *A repeat, a race or
+   a dropped call* below.
 3. **Retries off for the write** — `new RequestOptions { MaxRetries = 0 }` on the write call, or a separate
    client for writes built with `Retry = RetryOptions.Disabled()`. Removes the transient resends while
    keeping the per-attempt `Timeout`; the OAuth2 `401` re-send stays (Notes). Prefer the per-call form on
@@ -221,50 +221,60 @@ introduced, not a duplicate you prevented.
 path turns one transient failure into a permanent refusal: every later attempt meets the stale claim
 and is turned away. Clear it once the outcome is settled, and expire it when it never is.
 
-### ⚠⚠ A write whose outcome is unknown
+### ⚠⚠ A repeat, a race or a dropped call: converge on the key
 
-A transport failure on a write (`SdkConnectionException`, including `SdkTimeoutException`) means the write may
-still have landed. ⚠⚠ **A `catch` that reports a failure without first re-reading provider state is the
-defect.** Settle the outcome in code:
+Everything above stops one call being *sent* twice. It does not stop one operation being *requested* twice —
+a double-submit, a caller's retry, two tabs, a request cut off and sent again, the app restarted mid-call — nor
+settle a write whose connection died (`SdkConnectionException`, including `SdkTimeoutException`) after the
+provider may have acted. All of them are one intent: the provider acts once and **every caller gets the
+success**. ⚠⚠ Answering a `409`, "already exists" or "in progress" to a caller whose request is or was carried
+out is the defect, and so is reporting a dropped write as failed without looking.
 
-1. **Re-read here**: look the write up by the reference you sent, or re-send it with the same idempotency key
-   where the operation declares one as a parameter (not the injected `Idempotency-Key` header).
-2. **Record and sweep**: set a local state that means *unknown*, not failed, and write the sweep that re-reads
-   the provider and settles those rows.
-
-With no reference to look up by, match on what the write carried (recipient, amount or content, within a time
-window). If the re-read finds nothing or fails too, the outcome is still unknown: record it for the sweep. If
-the provider offers no way to find the write at all, stop and raise that with the user. ⚠⚠ A log line is
-neither route.
+Settle all of them against the provider's own record, by a key taken from what the request is for (the user
+and the thing they asked for — never `Guid.NewGuid()`, never the whole payload), sent as the operation's
+reference, handle or idempotency member where it has one so the provider holds it unique:
 
 ```csharp
-catch (SdkConnectionException)   // the write may still have landed
+// One instance for the app (a singleton). Callers of one key take turns inside this process; the provider's
+// record settles the rest — other instances, restarts, dropped calls. Nothing is stored that could go stale.
+public sealed class Converge
 {
-    var found = await client.{ApiGroup}.{LookupOperation}(new() { /* the reference you sent */ }, cancellationToken: ct);
-    // settle from what the provider holds for that reference
+    private readonly ConcurrentDictionary<string, SemaphoreSlim> _turns = new();
+
+    public async Task<T> Once<T>(string key, Func<CancellationToken, Task<T?>> find,
+        Func<CancellationToken, Task<T>> write, CancellationToken ct) where T : class
+    {
+        var turn = _turns.GetOrAdd(key, _ => new SemaphoreSlim(1, 1));
+        await turn.WaitAsync(ct);
+        try
+        {
+            if (await find(ct) is { } done) return done;           // done before: that is the success
+            try { return await write(ct); }
+            catch (Exception ex) when (ex is SdkConnectionException
+                                       || ex is ApiException { StatusCode: >= 400 and < 500 })
+            {
+                if (await find(ct) is { } landed) return landed;  // exists, taken, in progress, or it landed
+                throw;                                            // a real refusal: nothing holds the key
+            }
+        }
+        finally { turn.Release(); }
+    }
 }
 ```
 
-### ⚠⚠ The same operation arriving twice
-
-Everything above stops one call being *sent* twice. It does not stop one operation being *requested*
-twice — a double-submit, a caller retry, a redelivered message, two instances racing. That needs a claim
-that outlives the request and the process, taken atomically:
-
-```csharp
-var reference = Deterministic(request);        // from what the request is for — never Guid.NewGuid()
-if (!await TryClaim(reference, ct))            // insert-or-fail: the store rejects the second claim, you catch it
-    return await LoadExisting(reference, ct);  // may still be in progress — do not report it done
-var result = await client.{ApiGroup}.{Operation}(/* `reference` as its idempotency key, if it has one */, cancellationToken: ct);
-await Complete(reference, result, ct);
-```
-
-Build `TryClaim` on whatever this codebase already uses to enforce uniqueness, and add no new store or
-dependency for it. If it has nothing that can hold such a claim, stop and raise that with the user.
-
-⚠⚠ An in-process lock (`SemaphoreSlim`, `AsyncLocal`, a static dictionary), a single-host assumption or an
-exists-then-insert read is no guard here: it lets both callers through — and documenting it as a known
-limitation does not change that.
+- **`find` matches the key you sent** — a lookup by reference or handle, or a list filtered and then matched on
+  it in code; never the first row of a list. A write the provider cannot find by any key is one to raise
+  with the user.
+- **A parent several requests need first** (the customer standing for a user, the group a new item goes in)
+  is its own `Once` with its own key, before the write that needs it.
+- **Run the write on the call budget, not on the caller's abort token** (*Bounding a call* below): a caller
+  that hangs up must not cut a write the provider is already carrying out; its retry then finds the record.
+- **No claim row, lock or marker that outlives the request.** A dropped connection or a restart leaves it
+  behind, and it turns the next legitimate attempt away. The `SemaphoreSlim` dies with the process; the
+  provider's record does not.
+- The turns cover one process. Across instances the find-then-write and the re-find after a refusal are what
+  converge, so a write whose provider keeps nothing unique for the key can still land twice from two
+  instances at once: say so in the plan.
 
 ## Bounding a call — the three layers, and which one is a total
 
@@ -307,15 +317,16 @@ var response = await client.{ApiGroup}.{Operation}(request, cancellationToken: c
 **Give the total bound one home, not one per call site.** A `CancellationTokenSource` written out at each
 call is the layer that gets skipped — it is per-call-site work, so any operation added later silently has no
 ceiling. Put it at your integration boundary instead, where it applies to every operation by construction.
-In ASP.NET Core, link the request's own cancellation so a disconnected client also stops the outbound work:
+In ASP.NET Core, link the request's own cancellation on a read, so a disconnected client also stops it; a
+write runs on the budget alone, so a hang-up never cuts it after the provider may have acted:
 
 ```csharp
 // In the one service class that fronts the SDK:
 async Task<T> Bounded<T>(Func<CancellationToken, Task<T>> call, CancellationToken ct)
 {
-    using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);   // ct = HttpContext.RequestAborted
-    cts.CancelAfter(_budget);                                             // e.g. 30s, from config
-    return await call(cts.Token);
+    using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);   // a read: HttpContext.RequestAborted
+    cts.CancelAfter(_budget);                                             // a write: CancellationToken.None
+    return await call(cts.Token);                                         // _budget: e.g. 30s, from config
 }
 ```
 

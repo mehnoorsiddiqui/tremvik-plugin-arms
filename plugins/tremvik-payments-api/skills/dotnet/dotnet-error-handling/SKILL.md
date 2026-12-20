@@ -299,7 +299,7 @@ catch (ResponseDeserializationException ex)      // the server answered, the bod
     throw new {ProviderException}("The provider returned a response that could not be processed.", ex.StatusCode, ex);
 }
 // On a WRITE, the two catches below mean the outcome is unknown: the write may still have landed. Settle it
-// at the write's call site, where its reference is in scope — see "A write whose outcome is unknown" in
+// at the write's call site, where its key is in scope — see "A repeat, a race or a dropped call" in
 // dotnet-configuration-resilience.
 catch (SdkTimeoutException ex)                   // an attempt, the transport, or a stream went silent
 {

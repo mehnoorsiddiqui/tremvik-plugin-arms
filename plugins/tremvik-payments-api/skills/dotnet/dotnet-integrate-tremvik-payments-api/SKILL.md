@@ -1,6 +1,6 @@
 ---
 name: "dotnet-integrate-tremvik-payments-api"
-description: "MANDATORY FIRST STEP for any Tremvik Payments API .NET SDK work in C#: integrating Tremvik Payments API, upgrading existing code to a new Tremvik Payments API .NET SDK version, or a Tremvik Payments API .NET SDK call that errors or behaves unexpectedly. Load it before opening the SDK map or touching any project file — it sets the plan-first workflow (tremvik-payments-api-plan.md before any code) and the map-grounding rules. .NET/C# only; never load it for another language."
+description: "The Integration start of the Tremvik Payments API plugin; the tremvik-payments-api-index points here. For any Tremvik Payments API .NET SDK work in C#: integrating Tremvik Payments API, upgrading existing code to a new Tremvik Payments API .NET SDK version, or a Tremvik Payments API .NET SDK call that errors or behaves unexpectedly. Load it before opening the SDK map or touching any project file — it sets the plan-first workflow (tremvik-payments-api-plan.md before any code) and the map-grounding rules. .NET/C# only; never load it for another language."
 ---
 
 # Tremvik Payments API .NET SDK — Workflow (map + skills)
@@ -98,24 +98,22 @@ The CONTRACT SHEET also carries a **CROSS-OPERATION INVARIANTS** table, directly
 | 6 | **Observability** | What is logged at which level, and which correlation id from the provider's error bodies reaches your own logs. |
 | 7 | **Sensitive data** | Whether the scope carries data you would not want in a log (*Sensitive data* in `dotnet-getting-started`). If it does: `LogRequestBody` off, `LoggerFactory` assigned explicitly, and every sensitive form-body key added to the deny-list. |
 | 8 | **Environment selection** | Which base URLs each deployment talks to. Enumerate the server groups and environment members from the map's *Servers & auth* section — there may be more than one group, and each operation resolves through its own. State which groups the scope touches and what each deployment sets; if the SDK declares no sandbox environment, say how test traffic is kept away from the live system. |
-| 9 | **Duplicate prevention under concurrency** | For each write a caller can trigger twice: its row in **DUPLICATE CLAIMS** below. If this codebase has nowhere to keep a claim that outlives the process, that is a Blocker in §6, not a row. |
+| 9 | **Repeats & races** | For each write a caller can trigger twice: its row in **REPEATS** below — one provider write, and the success for every caller. |
 | 10 | **Partial results** | For each paged read that can stop at a cap: the field or return type that tells the caller the result was cut short. |
-| 11 | **Unknown outcomes** | For each write whose connection can fail after the provider may have acted: how the code settles the outcome instead of reporting a failure. |
+| 11 | **Unknown outcomes** | For each write whose connection can fail after the provider may have acted: its row in **REPEATS** — a dropped call is settled the way a repeat is, never reported as a failure. |
 
-**DUPLICATE CLAIMS** — one row per write a caller can trigger twice; `none` if the task has no such write.
+**REPEATS** — one row per write; `none` if the scope makes no writes. A write arrives twice (a double click, a caller's retry, two tabs, a request cut off and sent again, the app restarted mid-call), and its call can die after the provider acted. Each is one intent: the provider acts once and **every caller gets the success**.
 
-| Write | Where the claim is stored | What rejects the second one | Where that rejection is caught | Where in the code |
-| --- | --- | --- | --- | --- |
+| Write | The key | How the provider shows it is done | Where in the code |
+| --- | --- | --- | --- |
 
-Every row follows one order: **claim → SDK call → record the result**. The claim is a write of its own, made before the SDK call, so a second caller is stopped before it reaches the provider; release it when the provider refuses the call.
+**The key** is what the request is for — the user and the thing they asked for — never a fresh id and never the whole payload. Send it where the operation takes a reference, handle or idempotency member, so the provider holds it unique. **How the provider shows it is done** names the read that finds the record by that key, and the refusals that mean it exists, is taken or is still in progress. If the provider offers no way to find the write, that is a Blocker in §6.
 
-⚠⚠ **Where the claim is stored**: a store this application owns — the one the codebase already keeps its records in — never the provider. A provider idempotency key goes beside the claim, never in place of it.
+Every row runs one order, through the `Converge` helper in `dotnet-configuration-resilience`: callers of one key wait their turn in the process → **find** by the key, and a record found is the success → else **write** → on such a refusal, a transport failure or a timeout, **find** again and answer with what the provider holds; the error stands only when that find comes back empty. A match carries the key you sent — never the first row of a list.
 
-⚠⚠ **What rejects the second one**: the store refusing the second caller's claim, the way this codebase already refuses a duplicate. A conflict on the save *after* the SDK call is too late — both callers have already reached the provider. A read before the write — a status check, a lookup by key — is not a refusal either: it lets both callers through. Pick a refusal the store you run against enforces: a primary key is refused even by in-memory test stores; a unique index may not be.
+⚠⚠ A `409`, "already exists" or "in progress" to a caller whose request is or was carried out is the defect, and so is a claim row, lock or marker that outlives the request: a dropped connection or a restart leaves it behind and it turns the next attempt away. The provider's record is the only state a repeat is settled against.
 
-**Where that rejection is caught**: the `catch` for what the store raises on the second claim — a lookup that returns the earlier result is not a catch.
-
-Write `TBD` in **Where in the code** while you plan — every row. Once the code compiles, replace each `TBD` individually with two members, in order: the claim write, then the SDK call it precedes. Only this column changes after coding starts. ⚠⚠ A `TBD` left behind, a member that is not in the code, or one note covering several rows is **not addressed**; if the code does not do what the row says, fix the code, then the cell.
+Write `TBD` in **Where in the code** while you plan; once the code compiles, replace it with the member that calls the helper for that write. A `TBD` left behind is not addressed.
 
 **PAGED READS** — one row per read that walks pages; `none` if the scope reads no paged list.
 
@@ -123,15 +121,6 @@ Write `TBD` in **Where in the code** while you plan — every row. Once the code
 | --- | --- | --- | --- |
 
 ⚠⚠ A log line is not a legal entry in the third column: whoever reads the result never reads your logs. Name the field or return type that changes. Write `TBD` in **Where in the code** while you plan; once the code compiles, replace it with the member that sets that field or return type. A `TBD` left behind is not addressed.
-
-**UNKNOWN OUTCOMES** — one row per write whose connection can fail after the provider may already have acted; `none` if the scope makes no writes.
-
-| Write | The operation you re-read with | The reference you search by | Where in the code | The test that fails the connection |
-| --- | --- | --- | --- | --- |
-
-⚠⚠ Reporting a failure is not a legal entry, and neither is leaving the caller to retry. Settle the outcome in the failing write's own `catch`, before it returns, or record it as unknown for code that settles it later — a report someone reads is not that code. With no reference, the third column names what the match uses; if the provider offers no way to find the write, that is a Blocker in §6, not a row.
-
-**Where in the code**: that `catch`, or the unknown state and the code that settles it — a re-read helper nothing calls is not addressed. **The test that fails the connection** asserts what follows. Both are `TBD` while you plan, replaced once the code compiles. A `TBD` left behind is not addressed.
 
 Keep the file lean: no copied map pages, no full model dumps, and no clone path — only the operations and fields the scope actually touches.
 
@@ -152,7 +141,7 @@ Full re-planning only on genuine scope change; for a single missing fact mid-imp
 2. Implement sequentially, following the repo's own conventions and layering, each step in line with the companion that governs it. Take every contract *fact* (signatures, wire names, error accessors, enum values) from the contract sheet or a map lookup — never from memory or a companion.
 3. After every change: `dotnet build`; fix non-SDK errors yourself.
 4. **Any compile or runtime error involving an SDK type or member** → *Step 4* below, after at most one self-fix.
-5. Once the code is complete, open each member the **DUPLICATE CLAIMS** and **UNKNOWN OUTCOMES** rows name and confirm it runs when that write runs. Where the code falls short of a row, fix the code, not the row.
+5. Once the code runs against the sandbox, send each write in **REPEATS** through your own endpoint twice at once, then once more, then once with the connection dropped mid-call followed by the same request again: every answer is the success and the provider holds one record. Where it falls short, fix the code, not the row.
 6. Then settle every `YOUR CALL — not in the map` entry in `tremvik-payments-api-plan.md`: overwrite the marker where it stands, in its row or in **Assumptions & Blockers**, with the decision the code made and the member that implements it, so no entry is left open. Never gather the decisions in a section of their own. Name each one in your final report. A `YOUR CALL` left in the plan is a decision nobody recorded; one the report leaves out is a decision the user never saw.
 7. Run the project's tests (`dotnet test`); verify the integration end to end the way the task demands.
 
