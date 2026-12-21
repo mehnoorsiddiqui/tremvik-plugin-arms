@@ -30,7 +30,7 @@ options.OAuth2Auth = new OAuth2ClientCredentials
 };
 ```
 
-The SDK fetches the token from `{baseUrl}/v3/auth/token` and caches it, acquiring a fresh one when it expires; on a `401` it drops the cached token, acquires a new one and re-sends the call once (the upload exception is under **Token caching & refresh**). The token request carries the client id and secret as HTTP Basic credentials, so `ClientSecret` is required.
+The SDK fetches the token from `{baseUrl}/v3.1/auth/token` and caches it, acquiring a fresh one when it expires; on a `401` it drops the cached token, acquires a new one and re-sends the call once (the upload exception is under **Token caching & refresh**). The token request carries the client id and secret as HTTP Basic credentials, so `ClientSecret` is required.
 
 ## Token caching & refresh
 
