@@ -11,6 +11,15 @@ One skill set per language. The entry point is that language's getting-started s
 | Any | — | `tremvik-payments-api-index`, the index of what this plugin provides |
 | C#/.NET | `dotnet-` | `dotnet-authentication`, `dotnet-calling-endpoints`, `dotnet-client-initialization`, `dotnet-configuration-resilience`, `dotnet-error-handling`, `dotnet-getting-started`, `dotnet-integrate-tremvik-payments-api`, `dotnet-models`, `dotnet-testing`, `dotnet-upgrade-tremvik-payments-api` |
 
+## Upgrading or migrating existing code
+
+`dotnet-upgrade-tremvik-payments-api` is the workflow for code that already calls Tremvik Payments API. It covers two cases:
+
+- **A new SDK version** — the project references `TremvikPaymentsSDK` at an older version.
+- **From hand-written HTTP calls onto the SDK** — the project calls the API through `HttpClient`, RestSharp, Refit or the like, with or without a move to a new API version.
+
+Its scripts compare the SDK versions, or match the project's routes and JSON field names to the SDK, and list what changes under the code before any file is edited — the changes that still compile included. They need `git` 2.30 or later and Git's `bash`. Ask for it in plain words (*"upgrade the Tremvik SDK to 3.1.0"*, *"replace our HttpClient calls to Tremvik with the SDK"*).
+
 ## Agents
 
 | Agent | What it does |

@@ -1,6 +1,6 @@
 ---
 name: "dotnet-integrate-tremvik-payments-api"
-description: "The Integration start of the Tremvik Payments API plugin; the tremvik-payments-api-index points here. For any Tremvik Payments API .NET SDK work in C#: integrating Tremvik Payments API, upgrading existing code to a new Tremvik Payments API .NET SDK version, or a Tremvik Payments API .NET SDK call that errors or behaves unexpectedly. Load it before opening the SDK map or touching any project file — it sets the plan-first workflow (tremvik-payments-api-plan.md before any code) and the map-grounding rules. .NET/C# only; never load it for another language."
+description: "The Integration start of the Tremvik Payments API plugin; the tremvik-payments-api-index points here. For any Tremvik Payments API .NET SDK work in C#: integrating Tremvik Payments API, upgrading or migrating existing code to a Tremvik Payments API .NET SDK version (it hands that work to dotnet-upgrade-tremvik-payments-api), or a Tremvik Payments API .NET SDK call that errors or behaves unexpectedly. Load it before opening the SDK map or touching any project file — it sets the plan-first workflow (tremvik-payments-api-plan.md before any code) and the map-grounding rules. .NET/C# only; never load it for another language."
 ---
 
 # Tremvik Payments API .NET SDK — Workflow (map + skills)
@@ -31,8 +31,8 @@ However you start it:
 
 ## Workflow
 
-**If the task upgrades existing code to a new SDK version**, load `dotnet-upgrade-tremvik-payments-api` before you edit anything and follow it.
-It sets the upgrade workflow; the plan-first flow below is for new implementation work.
+**If the task upgrades existing code to a new SDK version, or moves existing code that calls Tremvik Payments API through its own HTTP client (`HttpClient`, RestSharp, Refit) onto the SDK**, load `dotnet-upgrade-tremvik-payments-api` before you edit anything and follow it in place of this skill: do not start the planner or write a plan file for that work.
+It sets the upgrade and migration workflow; the plan-first flow below is for new implementation work.
 
 **If the user opens with a reported SDK error or unexpected Tremvik Payments API behaviour** (not new feature work), go straight to *Step 4 — Fixing SDK errors* below — do not run the plan-first flow for a bug report. Otherwise, for implementation work:
 

@@ -9,7 +9,8 @@
 # Usage:
 #   sdk-upgrade-diff.sh --sdk <source> --new <version> --project <consumer-code-dir>...
 #                       [--old <version> | --package <package-id>] [--out <dir>] [--src <path-in-sdk>]
-#                       [--exclude <path-in-sdk>]... [--api <path-in-sdk>] [--ext cs] [--nuget-feed <url>]
+#                       [--exclude <path-in-sdk>]... [--always <path-in-sdk>]... [--api <path-in-sdk>]
+#                       [--ext cs] [--nuget-feed <url>]
 #                       [--limits-regex <regex>] [--comment-regex <regex>]
 #
 #   --sdk      Where the SDK's source comes from, in one of these forms:
@@ -34,15 +35,20 @@
 #   --src      SDK folder to compare. Default: the one folder that has both a Core/ runtime folder and an Api/
 #              folder (under src/ when there are several), or else the one src/<Name>/ with a Core/.
 #   --exclude  SDK folder to leave out; repeatable. Default when --src is detected: <src>/Core.
+#   --always   SDK file or folder whose changed files are listed whether or not your code names them; repeatable.
+#              Default: the files at the top of <src> (the client, its options, the auth schemes, the service
+#              registration, the project file) and <src>/Servers (the default base URL of each environment).
 #   --api      SDK folder of the operation classes. Default: <src>/Api.
 #   --out      Where the files go. Default: ${TMPDIR:-/tmp}/sdk-upgrade-diff-<new>.
 #   --nuget-feed  A NuGet v3 flat-container URL. Default: https://api.nuget.org/v3-flatcontainer.
 #
 # Writes to --out (the summary it prints says what to do with each file):
 #   used-files.txt    the changed files your code uses: those whose type it names, those it reaches through a
-#                     member it reads or sets (also through a file that did not change), and the operation,
-#                     request and response files of each operation it calls. Every line the script adds has its reason on a '#' line above it. Add files it
-#                     missed the same way, then run the same command again: your lines are kept, the rest rebuilt.
+#                     member it reads or sets (also through a file that did not change), the operation, request
+#                     and response files of each operation it calls, and the --always files (client setup, options,
+#                     auth, servers), which every consumer meets. Every line the script adds has its reason on a
+#                     '#' line above it. Add files it missed the same way, then run the same command again: your
+#                     lines are kept, the rest rebuilt.
 #   used-diff.txt     the diff of every file in used-files.txt, 3 lines of context, doc-comment-only hunks left out
 #   doc-diff.txt      the hunks with a doc-comment change that used-diff.txt does not show, minus hunks whose
 #                     only such change is a link
@@ -57,6 +63,9 @@
 #   no-code-change.txt  files in used-files.txt with no hunk in used-diff.txt (doc comments only, or no change)
 #   added.txt         files the new version adds (a renamed file is listed here under its new name)
 #   removed.txt       files the new version removes (and renamed files, under their old name)
+#   not-compared.txt  files that changed and that no file above shows: those of the --exclude folders (the SDK's
+#                     runtime: retries, timeouts, error types, auth) and the build files outside <src> (target
+#                     frameworks, dependency versions). Listed, not diffed: the summary prints the line to read one.
 #
 # Runs on Windows, macOS and Linux. Needs bash 3.2 or later (macOS's own is fine), git 2.30 or later, awk and
 # sort; to download a package, curl or wget; to open an archive, unzip, a tar that reads zip files (Windows 10+,
@@ -73,6 +82,7 @@ die() { echo "sdk-upgrade-diff: $*" >&2; exit 2; }
 sdk= old= new= out= src= api= package= ext=cs feed=https://api.nuget.org/v3-flatcontainer
 projects=()
 excludes=()
+always=()
 limits_regex='\[(StringLength|MaxLength|MinLength|Range|RegularExpression|Minimum|Maximum)\b'
 comment_regex='^[[:space:]]*///'
 
@@ -87,6 +97,7 @@ while [ $# -gt 0 ]; do
     --src) src=${2:?}; shift 2 ;;
     --api) api=${2:?}; shift 2 ;;
     --exclude) excludes+=("${2:?}"); shift 2 ;;
+    --always) always+=("${2:?}"); shift 2 ;;
     --ext) ext=${2:?}; shift 2 ;;
     --limits-regex) limits_regex=${2:?}; shift 2 ;;
     --comment-regex) comment_regex=${2:?}; shift 2 ;;
@@ -560,7 +571,22 @@ for depth in 1 2 3 4; do
     "$work/used-members.txt" "$work/members.tsv" | token_files "$work/index.txt" | sort -u -t "$(printf '\t')" -k1,1 | route
 done
 
-#    d. Lines that name no file at either tag.
+#    d. Always: the changed files every consumer meets whether or not it names them. Code that never writes
+#       "DefaultOptions" still gets a new default base URL from it; code that builds the client through the
+#       service registration still gets its new options. Default: the files at the top of the compared folder and
+#       its Servers/ folder. Only files the new version still has: a removed one is in removed.txt.
+always_top=
+if [ ${#always[@]} -eq 0 ]; then always=("${pre}Servers"); always_top=1; fi
+PRE="$pre" awk -v top="$always_top" 'BEGIN { pre = ENVIRON["PRE"] }
+  FILENAME == ARGV[1] { sub(/\r$/, ""); gsub(/\\/, "/"); sub(/\/+$/, ""); if (NF) al[$0]; next }
+  FILENAME == ARGV[2] { now[$0]; next }
+  !($0 in now) { next }
+  { hit = 0; for (a in al) if ($0 == a || index($0, a "/") == 1) hit = 1
+    if (top && (pre == "" || index($0, pre) == 1) && index(substr($0, length(pre) + 1), "/") == 0) hit = 1
+    if (hit) print $0 "\tclient setup, options, auth or servers: every consumer meets it, named or not" }' \
+  <(printf '%s\n' "${always[@]}") "$work/all-files.txt" "$work/changed.txt" | append_used
+
+#    e. Lines that name no file at either tag.
 list_used | awk -v o="$old" -v n="$new" '{ print o ":" $0; print n ":" $0 }' | git -C "$sdk" cat-file --batch-check 2>/dev/null \
   | awk '/ missing$/ { s = $0; sub(/ missing$/, "", s); i = index(s, ":"); p = substr(s, i + 1); miss[p]++ } END { for (p in miss) if (miss[p] == 2) print p }' \
   | sort > "$work/missing.txt" || true
@@ -621,6 +647,25 @@ awk -F '\t' -v ext=".$ext" 'function nm(p) { sub(/.*\//, "", p); return substr(p
   { a = nm($2); b = nm($3); s = (length(a) < length(b)) ? length(a) : length(b)
     for (k = 0; k < s && substr(a, k + 1, 1) == substr(b, k + 1, 1); k++);
     if (index(a, b) || index(b, a) || k * 2 >= s) print $2 "\t" $3 }' "$work/renames-raw.txt" > "$work/renames.tsv"
+
+# 6b. What changed and is not compared: the excluded folders (the SDK's runtime, by default) and the build files
+#     outside the compared folder. Listed, not diffed: a runtime that was rewritten would bury the rest.
+: > "$out/not-compared.txt"
+if [ ${#excludes[@]} -gt 0 ]; then
+  g diff --no-renames --name-status --output="$work/nc-excluded.txt" "$old" "$new" -- "${excludes[@]}"
+  if [ -s "$work/nc-excluded.txt" ]; then
+    { echo "# The SDK's runtime ($excl_text), which the diff leaves out. A change here changes what your code does"
+      echo "# with no build error: a retry default, a timeout, the type an error is thrown as, how a credential is sent."
+      cat "$work/nc-excluded.txt"; } >> "$out/not-compared.txt"
+  fi
+fi
+if [ "$src" != . ]; then
+  g diff --no-renames --name-status --output="$work/nc-build.txt" "$old" "$new" -- '*.csproj' '*.props' '*.targets' 'global.json' ":(exclude)$src"
+  if [ -s "$work/nc-build.txt" ]; then
+    { echo "# Build files outside $src: the target frameworks the package supports and the versions of what it depends on."
+      cat "$work/nc-build.txt"; } >> "$out/not-compared.txt"
+  fi
+fi
 
 # 7. What your code uses that the new version removes: members declared in a '-' line of used-diff.txt and in
 #    no '+' line of the same file, and used files the new version deletes. A declaration is a line with
@@ -723,11 +768,13 @@ else
 fi
 
 named=$(grep -c '^# named in your code$' "$out/used-files.txt" || true)
-reached=$(grep -c -E '^# (reached through|the type of|request or response of|operation your code calls)' "$out/used-files.txt" || true)
+# Every reason this script and sdk-wire-map.sh write; a line under any other reason is one you added.
+reached=$(grep -c -E '^# (reached through|the type of|request or response of|request, response or error of|operation your code calls|operation whose route your code calls|a variant or part of|enum whose values your code has as strings|client setup, options, auth or servers)' "$out/used-files.txt" || true)
 yours=$(( ${#used[@]} - named - reached ))
 [ "$yours" -ge 0 ] || yours=0
 removed_n=$(grep -c '^=== ' "$out/removed-used.txt" || true)
 enums_n=$(grep -c '^=== ' "$out/enum-values.txt" || true)
+nc_n=$(grep -c -v '^#' "$out/not-compared.txt" || true)
 cat <<EOF
 sdk-upgrade-diff: $old -> $new, compared $src (excluding: $excl_text); files in $out
 SDK repository: $repo, with $old and $new as tags or commits. A declaration and its doc comment at either version:
@@ -742,8 +789,10 @@ Read each of these to the end, in parts if it is long. Never cut one short with 
   5. enum-values.txt    $enums_n enums your code meets: the values added or dropped, and every value at $new for an enum
                         that is new, changed, or the new type of a member whose type changed
 Check, then act:
-  used-files.txt        ${#used[@]} files: $named named in your code, $reached reached by the script, $yours added by you.
+  used-files.txt        ${#used[@]} files: $named named in your code, $reached reached or always listed by the script, $yours added by you.
                         Add any file your code reaches that is missing, with a '#' reason line above it, and run again
+  not-compared.txt      $nc_n files that changed and that no file above shows: the SDK's runtime and its build files.
+                        Read the change in each one: git -C "$repo" diff $old $new -- <file>
   limits-other.txt      $(lines "$out/limits-other.txt") files with a changed limit that your code neither names nor reaches: none to
                         act on unless your code builds one of those records
   no-code-change.txt    $(lines "$out/no-code-change.txt") used files whose code did not change: doc comments only (in doc-diff.txt), or

@@ -30,12 +30,16 @@
 #   wire-values.txt     string values your code compares or sends that the script cannot see (written as the
 #                       wire value: card-payment).
 #   wire-routes-in.txt  "<METHOD> <route>" for calls the script cannot see: POST /payments/{id}/refunds
+#   wire-routes-ignore.txt  routes the script found that are not calls of this API, or are only a piece of a
+#                       route you wrote whole in wire-routes-in.txt: the route text as wire-routes.txt prints it
+#                       (/payments/), or its place (src/Gateway.cs:24).
 #
 # Writes to --out (the summary it prints says what to do with each file):
 #   sdk-new/          the SDK's whole source at --new (not when --sdk is a plain folder): sdk-map.md and the
 #                     source files, to read as files
 #   wire-routes.txt   every API route your code calls, and the SDK operation with that route and method; or the
-#                     operations under the same first path segment when none has it
+#                     operations under the same first path segment when none has it. A route marked "~~" is a
+#                     string your code joins with others: it may be one piece of a longer route.
 #   wire-records.txt  every SDK record those operations send or return that your code reaches by its field names:
 #                     the members your code uses (with their type, required-ness and limits, beside your own
 #                     declaration), the required members your code has no field for, and the rest by name
@@ -43,6 +47,8 @@
 #                     --new, or that no member has it any more
 #   wire-enums.txt    every enum those operations reach, when your code has one of its values as a string: the
 #                     values your code has, and the values it does not have
+#   wire-dynamic.txt  the lines of your code that build or read JSON with no attribute to read a field name from
+#                     (JObject, JsonNode, JsonElement, an anonymous object): their field names go in wire-names.txt
 #   used-files.txt    the SDK files above, each with its reason on a '#' line. Lines already there are kept, so
 #                     sdk-upgrade-diff.sh run later with the same --out compares exactly these files.
 #
@@ -236,7 +242,12 @@ function norm(s,   t) {
   sub(/^\/+/, "", t); sub(/\/+$/, "", t); t = tolower(t); sub(/^v[0-9]+(\.[0-9]+)*\//, "", t)
   return t
 }
+# The first character before position i that is not a space or a string prefix, and the first after position i
+# that is not a space: a "+" on either side of a string says it is joined with other parts.
+function prevc(line, i,   c) { for (i--; i >= 1; i--) { c = substr(line, i, 1); if (c != " " && c != "\t" && c != "@" && c != "$") return c } return "" }
+function nextc(line, i, len,   c) { for (i++; i <= len; i++) { c = substr(line, i, 1); if (c != " " && c != "\t") return c } return "" }
 # The string literals of one line, into L[1..nl]: "..." with \ escapes, @"..." with "" for a quote. Stops at //.
+# J[k] is 1 when string k has a "+" before or after it.
 function scan(line,   i, len, c, j, s, c2, vb) {
   nl = 0; len = length(line); i = 1
   while (i <= len) {
@@ -252,7 +263,7 @@ function scan(line,   i, len, c, j, s, c2, vb) {
         else { if (c2 == "\\") { s = s substr(line, j + 1, 1); j += 2; continue } if (c2 == "\"") break }
         s = s c2; j++
       }
-      L[++nl] = s; i = j + 1; continue
+      L[++nl] = s; J[nl] = (prevc(line, i) == "+" || nextc(line, j, len) == "+"); i = j + 1; continue
     }
     i++
   }
@@ -283,6 +294,11 @@ FNR == 1 {
     if (decl != "") { print "WIRE\t" pend "\t" pendloc "\t" decl; pend = "" }
     else if (++pendn > 4) { print "WIRE\t" pend "\t" pendloc "\t?"; pend = "" }
   }
+  # JSON built or read with no attribute on a property: the script cannot read a field name from these lines.
+  if (line !~ /^[ \t]*\/\// && (line ~ /(JObject|JArray|JToken|JsonObject|JsonNode|JsonDocument|JsonElement|Utf8JsonWriter|SelectToken|GetProperty[ \t]*\()/ \
+      || line ~ /(Serialize|SerializeObject|JsonContent\.Create|AsJsonAsync)[^;]*new[ \t]*(\{|$)/)) {
+    t = line; gsub(/\t/, " ", t); sub(/^ +/, "", t); print "DYN\t" rel ":" FNR "\t" t
+  }
   if (index(line, "\"") == 0) next
   scan(line)
   verb = "?"
@@ -296,7 +312,7 @@ FNR == 1 {
     if (index(s, "/") == 0) continue
     n1 = norm(s)
     if (n1 == "" || n1 !~ /[a-z]/ || n1 !~ /^[a-z0-9{}._:-]+(\/[a-z0-9{}._:-]+)*$/) continue
-    print "RT\t" rel ":" FNR "\t" verb "\t" s "\t" n1
+    print "RT\t" rel ":" FNR "\t" verb "\t" s "\t" n1 "\t" ((J[k] || s ~ /\/$/) ? "J" : "")
   }
 }
 END { if (pend != "") print "WIRE\t" pend "\t" pendloc "\t?" }
@@ -308,11 +324,12 @@ for p in "${projects[@]}"; do
     | PFX="./" BASE="${p##*/}/" xargs -0 awk -f "$wd/proj.awk" ) >> "$wd/proj.tsv"
 done
 # What you listed yourself, for code the script cannot read.
-for f in wire-names.txt wire-values.txt wire-routes-in.txt; do
+for f in wire-names.txt wire-values.txt wire-routes-in.txt wire-routes-ignore.txt; do
   [ -f "$out/$f" ] || continue
   awk -v f="$f" '{ sub(/\r$/, ""); sub(/^[ \t]+/, ""); sub(/[ \t]+$/, "") } !NF || /^#/ { next }
     f == "wire-names.txt" { print "WIRE\t" $0 "\t" f "\t?" }
     f == "wire-values.txt" { print "STR\t" $0 }
+    f == "wire-routes-ignore.txt" { print "IGN\t" $0 }
     f == "wire-routes-in.txt" { if (NF < 2) { print "sdk-wire-map: " f " line " NR " is not \"<METHOD> <route>\": " $0 | "cat 1>&2"; next }
       print "RT\t" f ":" NR "\t" toupper($1) "\t" $2 "\t" }' "$out/$f" >> "$wd/proj.tsv"
 done
@@ -364,8 +381,10 @@ FILENAME == ARGV[1] {
   if ($1 == "STR") str[$2] = 1
   else if ($1 == "RT") {
     key = $2 SUBSEP $4
-    if (!(key in rtseen)) { rtseen[key] = 1; nrt++; rloc[nrt] = $2; rverb[nrt] = $3; rraw[nrt] = $4; rnorm[nrt] = ($5 != "") ? $5 : norm($4) }
+    if (!(key in rtseen)) { rtseen[key] = 1; nrt++; rloc[nrt] = $2; rverb[nrt] = $3; rraw[nrt] = $4; rnorm[nrt] = ($5 != "") ? $5 : norm($4); rjoin[nrt] = ($6 == "J") }
   }
+  else if ($1 == "IGN") ign[$2] = 1
+  else if ($1 == "DYN") { ndyn++; dloc[ndyn] = $2; dtxt[ndyn] = $3 }
   else if ($1 == "WIRE") {
     if (!($2 in pwire)) { pwire[$2] = 0; worder[++nw] = $2 }
     if (pwire[$2]++ < 3) pwdecl[$2] = pwdecl[$2] (pwdecl[$2] == "" ? "" : "; ") ($4 == "?" ? "" : $4 " ") "(" $3 ")"
@@ -380,8 +399,14 @@ END {
     hit = (k in byroute) ? k : ((k2 in byroute) ? k2 : "")
     split(k2, sg, "/"); fs = (sg[1] == "{}") ? sg[2] : sg[1]
     if (hit == "" && !(fs in seg)) continue
+    if ((rraw[r] in ign) || (rloc[r] in ign)) { nign++; continue }
     nshown++
     print "=== " rverb[r] " " rraw[r] "   (" rloc[r] ")" > f
+    if (rjoin[r]) {
+      njoin++
+      print "  ~~ your code joins this string with others, or it ends with \"/\": it may be one piece of a longer route." > f
+      print "     If it is, write the whole route in wire-routes-in.txt and this piece in wire-routes-ignore.txt, and run again." > f
+    }
     if (hit != "") {
       n = split(substr(byroute[hit], 2), os, " "); same = 0
       for (j = 1; j <= n; j++) if (overb[os[j]] == rverb[r]) same++
@@ -394,7 +419,9 @@ END {
       if (!same && rverb[r] == "?") print "  (the script could not tell your HTTP method on that line: pick the operation by its method)" > f
       matched++
     } else {
-      print "  -> NO operation at " newv " has this route. Operations under \"" fs "\":" > f
+      print "  -> NO operation at " newv " has this route. That alone does not say the API dropped it: the string may be" > f
+      print "     a piece of a longer route, the SDK may not cover this endpoint, or the new API version removed it" > f
+      print "     (skill step 2, check B1 says how to tell). Operations under \"" fs "\":" > f
       c = 0
       for (o = 1; o <= nop; o++) if (ofirst[o] == fs) { if (c++ < 15) print "       " ocls[o] "." oname[o] "   " overb[o] " " oroute[o] > f }
       if (c > 15) print "       ... and " c - 15 " more: see the controller table in sdk-map.md" > f
@@ -493,10 +520,16 @@ END {
   }
   if (zero != "") { print "--- Enum types of members your code uses, none of whose values is a string in your code:" > f; printf "%s\n", zero > f }
   if (one != "") { print "--- Enums these operations reach with one value that is a string in your code (it may be chance):" > f; printf "%s\n", one > f }
+  f = O SL "wire-dynamic.txt"; printf "" > f
+  if (ndyn) {
+    print "# Lines of your code that build or read JSON with no attribute to read a field name from. Write each JSON" > f
+    print "# field name these lines send or read in wire-names.txt, one per line, and run the same line again." > f
+    for (x = 1; x <= ndyn; x++) print dloc[x] ": " dtxt[x] > f
+  }
   f = WD SL "used.tsv"; printf "" > f
   for (x = 1; x <= nused; x++) print usedorder[x] "\t" usedwhy[usedorder[x]] > f
   f = WD SL "counts.txt"
-  print nshown + 0, matched + 0, unmatched + 0, nm + 0, nrec + 0, nw + 0, nmoved + 0, nen + 0 > f
+  print nshown + 0, matched + 0, unmatched + 0, nm + 0, nrec + 0, nw + 0, nmoved + 0, nen + 0, njoin + 0, nign + 0, ndyn + 0 > f
 }
 AWK
 NEWV="$shown" OUT="$out" WD="$wd" awk -f "$wd/report.awk" "$wd/sdk.tsv" "$wd/proj.tsv"
@@ -506,14 +539,15 @@ touch "$out/used-files.txt"
 awk -F '\t' 'FILENAME == ARGV[1] { sub(/\r$/, ""); have[$0]; next }
   NF && !($1 in have) { have[$1]; print "# " $2; print $1 }' "$out/used-files.txt" "$wd/used.tsv" >> "$out/used-files.txt"
 
-read -r n_routes n_matched n_unmatched n_ops n_rec n_wire n_moved n_enums < "$wd/counts.txt"
+read -r n_routes n_matched n_unmatched n_ops n_rec n_wire n_moved n_enums n_join n_ign n_dyn < "$wd/counts.txt"
 n_used=$(awk '{ sub(/\r$/, "") } NF && !/^#/ && !seen[$0]++ { n++ } END { print n + 0 }' "$out/used-files.txt")
 cat <<EOF
 sdk-wire-map: your code against $shown, read from $src; files in $out
 SDK source at $shown, to read as files (sdk-map.md is at its top): $(native "$tree")
 
 Read each of these to the end, in parts if it is long. Never cut one short with head, tail or a filter:
-  1. wire-routes.txt    $n_routes API routes in your code: $n_matched have an operation at $shown ($n_ops operations), $n_unmatched have none
+  1. wire-routes.txt    $n_routes API routes in your code: $n_matched have an operation at $shown ($n_ops operations), $n_unmatched have none.
+                        $n_join may be one piece of a longer route (marked ~~); $n_ign left out by wire-routes-ignore.txt
   2. wire-records.txt   $n_rec records those operations send or return that your code reaches: the members your code
                         uses, the required members it has no field for ('!'), and the rest by name
   3. wire-moved.txt     $n_moved of the $n_wire field names in your code are on none of those records: where each one is at
@@ -522,6 +556,8 @@ Read each of these to the end, in parts if it is long. Never cut one short with 
                         and the values it does NOT have. Each one it does not have is a row of the table (skill step 3)
 Check, then act:
   used-files.txt        $n_used SDK files. Add any file your code reaches that is missing, with a '#' reason line above it
+  wire-dynamic.txt      $n_dyn lines of your code build or read JSON with no attribute to read a field name from (JObject,
+                        JsonNode, an anonymous object). Write each field name they use in wire-names.txt and run again
 EOF
 if [ "$n_routes" = 0 ]; then
   echo "WARNING: found no API route in your code. If it builds routes another way, write"
