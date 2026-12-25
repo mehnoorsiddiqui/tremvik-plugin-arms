@@ -47,6 +47,12 @@
 #                     --new, or that no member has it any more
 #   wire-enums.txt    every enum those operations reach, when your code has one of its values as a string: the
 #                     values your code has, and the values it does not have
+#   wire-optional.txt every member your code uses that the SDK does NOT mark required at --new: on a record you
+#                     receive, the API may leave it out and your code gets null with no error. First the ones your
+#                     code compares with a value (with ==, != or Equals, or an enum value it has as a string), then
+#                     the rest
+#   wire-docs.txt     what the SDK says, in its doc comments, about each of those operations and records and each
+#                     member your code uses: where a change with no build error is often the only place it is written
 #   wire-dynamic.txt  the lines of your code that build or read JSON with no attribute to read a field name from
 #                     (JObject, JsonNode, JsonElement, an anonymous object): their field names go in wire-names.txt
 #   used-files.txt    the SDK files above, each with its reason on a '#' line. Lines already there are kept, so
@@ -247,13 +253,14 @@ function norm(s,   t) {
 function prevc(line, i,   c) { for (i--; i >= 1; i--) { c = substr(line, i, 1); if (c != " " && c != "\t" && c != "@" && c != "$") return c } return "" }
 function nextc(line, i, len,   c) { for (i++; i <= len; i++) { c = substr(line, i, 1); if (c != " " && c != "\t") return c } return "" }
 # The string literals of one line, into L[1..nl]: "..." with \ escapes, @"..." with "" for a quote. Stops at //.
-# J[k] is 1 when string k has a "+" before or after it.
+# J[k] is 1 when string k has a "+" before or after it. CODE is the line without the text of its strings (each one
+# is "" or, when it has text, "s") and without its // comment.
 function scan(line,   i, len, c, j, s, c2, vb) {
-  nl = 0; len = length(line); i = 1
+  nl = 0; len = length(line); i = 1; CODE = ""
   while (i <= len) {
     c = substr(line, i, 1)
     if (c == "/" && substr(line, i + 1, 1) == "/") break
-    if (c == "'") { i += (substr(line, i + 1, 1) == "\\") ? 4 : 3; continue }
+    if (c == "'") { i += (substr(line, i + 1, 1) == "\\") ? 4 : 3; CODE = CODE "0"; continue }
     if (c == "\"") {
       vb = (i > 1 && substr(line, i - 1, 1) == "@") || (i > 2 && substr(line, i - 2, 2) == "@$")
       j = i + 1; s = ""
@@ -263,9 +270,34 @@ function scan(line,   i, len, c, j, s, c2, vb) {
         else { if (c2 == "\\") { s = s substr(line, j + 1, 1); j += 2; continue } if (c2 == "\"") break }
         s = s c2; j++
       }
-      L[++nl] = s; J[nl] = (prevc(line, i) == "+" || nextc(line, j, len) == "+"); i = j + 1; continue
+      L[++nl] = s; J[nl] = (prevc(line, i) == "+" || nextc(line, j, len) == "+"); CODE = CODE (s == "" ? "\"\"" : "\"s\""); i = j + 1; continue
     }
-    i++
+    CODE = CODE c; i++
+  }
+}
+# The name of the member an operand reads: PaymentMethodId for "p.Source?.PaymentMethodId". "" when it is a call.
+function member(s) { gsub(/[ \t!?()]/, "", s); sub(/.*\./, "", s); return (s ~ /^[A-Za-z_][A-Za-z0-9_]*$/) ? s : "" }
+function isempty(s) { gsub(/[ \t()]/, "", s); return s ~ /^(null|default|""|[Ss]tring\.Empty)$/ }
+function cmp(name) { if (name != "") print "CMP\t" name "\t" rel ":" FNR }
+# The members a line compares with something, by ==, != or Equals. A check that only asks whether the member is
+# empty (== null, == "", == string.Empty) is not one: that code already handles a missing value.
+function compares(code,   s, l, r, a, n, w, k) {
+  s = code
+  while (match(s, /[=!]=/)) {
+    l = substr(s, 1, RSTART - 1); r = substr(s, RSTART + 2); s = r
+    a = match(l, /[A-Za-z0-9_"][A-Za-z0-9_"?.!]*[ \t)]*$/) ? substr(l, RSTART) : ""
+    r = match(r, /^[ \t(!]*[A-Za-z0-9_"][A-Za-z0-9_"?.!]*\(?/) ? substr(r, 1, RLENGTH) : ""
+    if (!isempty(r)) cmp(member(a))
+    if (!isempty(a) && r !~ /[A-Za-z0-9_]\($/) cmp(member(r))
+  }
+  s = code
+  while (match(s, /(^|[^A-Za-z0-9_])Equals[ \t]*\(/)) {
+    l = substr(s, 1, RSTART); r = substr(s, RSTART + RLENGTH); s = r
+    n = split(r, w, ","); sub(/\).*/, "", w[1]); sub(/\).*/, "", w[2])
+    if (l ~ /\.$/ && l !~ /([Ss]tring|[Oo]bject|Comparer[A-Za-z.]*)\.$/) {          # x.Member.Equals(y)
+      a = match(l, /[A-Za-z0-9_][A-Za-z0-9_?.!]*$/) ? substr(l, RSTART) : ""; sub(/[?!]*\.$/, "", a)
+      if (!isempty(w[1])) { cmp(member(a)); cmp(member(w[1])) }
+    } else if (n > 1) { if (!isempty(w[2])) cmp(member(w[1])); if (!isempty(w[1])) cmp(member(w[2])) }   # string.Equals(x, y)
   }
 }
 BEGIN {
@@ -299,6 +331,7 @@ FNR == 1 {
       || line ~ /(Serialize|SerializeObject|JsonContent\.Create|AsJsonAsync)[^;]*new[ \t]*(\{|$)/)) {
     t = line; gsub(/\t/, " ", t); sub(/^ +/, "", t); print "DYN\t" rel ":" FNR "\t" t
   }
+  if (line ~ /[=!]=|Equals[ \t]*\(/) { scan(line); compares(CODE) }
   if (index(line, "\"") == 0) next
   scan(line)
   verb = "?"
@@ -309,7 +342,13 @@ FNR == 1 {
   for (k = 1; k <= nl; k++) {
     s = L[k]; if (s == "" || index(s, "\t")) continue
     if (length(s) <= 80) print "STR\t" s
-    if (index(s, "/") == 0) continue
+    if (index(s, "/") == 0) {
+      # One path segment with no "/", passed as an argument ("payment-methods"): a route only when the SDK has
+      # exactly this route. The report checks that, so a word that is not a route of the API is never listed. An
+      # attribute line ([JsonPropertyName("cards")]) is a field name, not a call.
+      if (s ~ /^[a-z][a-z0-9._-]*$/ && line !~ /^[ \t]*\[/ && index(line, "(\"" s "\"") + index(line, ", \"" s "\"") > 0) print "RT1\t" rel ":" FNR "\t" verb "\t" s
+      continue
+    }
     n1 = norm(s)
     if (n1 == "" || n1 !~ /[a-z]/ || n1 !~ /^[a-z0-9{}._:-]+(\/[a-z0-9{}._:-]+)*$/) continue
     print "RT\t" rel ":" FNR "\t" verb "\t" s "\t" n1 "\t" ((J[k] || s ~ /\/$/) ? "J" : "")
@@ -348,6 +387,25 @@ function typetoks(s,   t, n, w, k, r) {
   return r
 }
 function addused(path, why) { if (!(path in usedwhy)) { usedwhy[path] = why; usedorder[++nused] = path } }
+# The values of the enum types a member's type names that your code has as strings, quoted and comma-separated.
+function enumhave(type,   n, w, k, m, fs, j, fl, i, r) {
+  r = ""; n = split(typetoks(type), w, " ")
+  for (k = 1; k <= n; k++) if (w[k] in byname) {
+    m = split(substr(byname[w[k]], 2), fs, SUBSEP)
+    for (j = 1; j <= m; j++) {
+      fl = fs[j]; if (!(fl in etype)) continue
+      for (i = 1; i <= ne[fl]; i++) if (ev[fl, i] in str) r = r (r == "" ? "" : ", ") "\"" ev[fl, i] "\""
+    }
+  }
+  return r
+}
+# Where your code compares its own property for this wire name. By the property's name only: another class of yours
+# that has a property of the same name counts too.
+function comparedat(wire,   n, w, k, r) {
+  r = ""; n = split(owns[wire], w, " ")
+  for (k = 1; k <= n; k++) if (w[k] in cloc) r = r (r == "" ? "" : "; ") cloc[w[k]]
+  return r
+}
 # Queues the files the tokens name. B: the walk through members your code uses. A: everything the operations reach.
 function enq(tokens, why, depth, which,   n, w, k, m, fs, j, fl) {
   n = split(tokens, w, " ")
@@ -379,13 +437,16 @@ FILENAME == ARGV[1] {
 }
 {
   if ($1 == "STR") str[$2] = 1
-  else if ($1 == "RT") {
+  else if ($1 == "RT" || ($1 == "RT1" && (norm($4) in byroute))) {
     key = $2 SUBSEP $4
     if (!(key in rtseen)) { rtseen[key] = 1; nrt++; rloc[nrt] = $2; rverb[nrt] = $3; rraw[nrt] = $4; rnorm[nrt] = ($5 != "") ? $5 : norm($4); rjoin[nrt] = ($6 == "J") }
   }
   else if ($1 == "IGN") ign[$2] = 1
   else if ($1 == "DYN") { ndyn++; dloc[ndyn] = $2; dtxt[ndyn] = $3 }
+  else if ($1 == "CMP") { if (cn[$2]++ < 3) cloc[$2] = cloc[$2] (cloc[$2] == "" ? "" : "; ") $3; else if (cn[$2] == 4) cloc[$2] = cloc[$2] "; ..." }
   else if ($1 == "WIRE") {
+    # The names your own properties have for this wire name: a comparison in your code uses that name.
+    if ($4 != "" && $4 != "?") { own = $4; sub(/.*[ \t]/, "", own); if (!(($2, own) in ownseen)) { ownseen[$2, own] = 1; owns[$2] = owns[$2] " " own } }
     if (!($2 in pwire)) { pwire[$2] = 0; worder[++nw] = $2 }
     if (pwire[$2]++ < 3) pwdecl[$2] = pwdecl[$2] (pwdecl[$2] == "" ? "" : "; ") ($4 == "?" ? "" : $4 " ") "(" $3 ")"
     else if (pwire[$2] == 4) pwdecl[$2] = pwdecl[$2] "; ..."
@@ -433,6 +494,7 @@ END {
   # B: from each matched operation, through the members whose wire name your code uses. A: everything they reach.
   for (q = 1; q <= nm; q++) {
     o = morder[q]
+    print "O\t" ofile[o] "\t" oname[o] "\t" ocls[o] > (WD SL "docwant.tsv")
     addused(ofile[o], "operation whose route your code calls: " ocls[o] "." oname[o])
     enq(otoks[o], "request, response or error of " ocls[o] "." oname[o], 1, "B"); enq(otoks[o], "", 1, "A")
   }
@@ -465,13 +527,17 @@ END {
   for (h = 1; h <= nqB; h++) {
     fl = qB[h]; if ((fl in etype) || np[fl] == 0) continue
     nrec++
+    print "T\t" fl > (WD SL "docwant.tsv")
     print "=== " bn(fl) " (" fl "): " seenB[fl] > f
     rq = ""; ot = ""; no = 0
     for (i = 1; i <= np[fl]; i++) {
       w = pw[fl, i]
       l = (w == "-" ? "" : "\"" w "\" -> ") pn[fl, i] " : " pt[fl, i] (pr[fl, i] != "" ? "   required" : "") (pa[fl, i] != "" ? "   " pa[fl, i] : "")
       if (w == "-") print "  + " l > f
-      else if (w in pwire) print "  = " l "   | yours: " pwdecl[w] > f
+      else if (w in pwire) {
+        print "  = " l "   | yours: " pwdecl[w] > f
+        print "P\t" fl "\t" pn[fl, i] "\t" w > (WD SL "docwant.tsv")
+      }
       else if (pr[fl, i] != "") rq = rq "  ! " l "\n"
       else { ot = ot (ot == "" ? "" : ", ") w; no++ }
     }
@@ -479,6 +545,51 @@ END {
     if (ot != "") print "  . not in your code (" no "): " ot > f
     print "" > f
   }
+  # Members your code uses that are not required at the new version. A record you receive may leave each one out,
+  # and code that reads it then gets null with no error: a comparison with a value is just false, and a fallback
+  # (?? the first item, a default) silently picks something else. Those come first.
+  hi = ""; lo = ""
+  for (h = 1; h <= nqB; h++) {
+    fl = qB[h]; if ((fl in etype) || np[fl] == 0) continue
+    for (i = 1; i <= np[fl]; i++) {
+      w = pw[fl, i]
+      if (w == "-" || !(w in pwire) || pr[fl, i] != "") continue
+      vals = enumhave(pt[fl, i]); at = (pt[fl, i] ~ /\?$/) ? comparedat(w) : ""     # no "?": the SDK never gives null
+      if (vals == "" && at != "") {     # many records can share the name: one block per name, below
+        if (!(w in grp)) { grpo[++ngrp] = w; grpat[w] = at; nopt1++ }
+        grp[w] = grp[w] (grp[w] == "" ? "" : ", ") bn(fl) "." pn[fl, i]
+      } else if (vals != "") {
+        nopt1++
+        hi = hi "=== " bn(fl) "." pn[fl, i] " (\"" w "\") : " pt[fl, i] "   (" fl ")\n"
+        hi = hi "  your code compares it with: " vals "\n"
+        if (at != "") hi = hi "  your code compares a property of this name at: " at "\n"
+        hi = hi "  yours: " pwdecl[w] "\n"
+        hi = hi "  record: " seenB[fl] "\n\n"
+      } else {
+        nopt2++
+        lo = lo "  " bn(fl) "." pn[fl, i] " (\"" w "\") : " pt[fl, i] "   | yours: " pwdecl[w] "\n"
+      }
+    }
+  }
+  for (x = 1; x <= ngrp; x++) {
+    w = grpo[x]
+    hi = hi "=== \"" w "\"   on: " grp[w] "\n"
+    hi = hi "  your code compares a property of this name at: " grpat[w] "\n"
+    hi = hi "  yours: " pwdecl[w] "\n\n"
+  }
+  f = O SL "wire-optional.txt"; printf "" > f
+  print "# Members your code uses that the SDK does NOT mark required at " newv ". On a record you send, you may leave" > f
+  print "# them out. On a record you RECEIVE, the API may leave them out (a list that returns summaries, a field set" > f
+  print "# only in some states), and your code then gets null with no error and no compile break." > f
+  print "" > f
+  print "--- 1. Optional, and your code compares it with a value (" nopt1 + 0 "). When the API leaves it out the comparison" > f
+  print "---    is false, and a fallback (?? the first item, a default) silently picks something else. For each one, read" > f
+  print "---    the doc comment of every operation that returns this record, in the SDK source: it may say the field is" > f
+  print "---    left out there and how to get the value another way (another operation, a filter, a read of one item)." > f
+  print "" > f
+  if (hi != "") printf "%s", hi > f; else print "  (none)\n" > f
+  print "--- 2. Optional, and your code reads or sends it (" nopt2 + 0 "). Check what your code does when it is null." > f
+  if (lo != "") printf "%s", lo > f; else print "  (none)" > f
   # Field names your code uses that are on none of the records above.
   f = O SL "wire-moved.txt"; printf "" > f
   for (x = 1; x <= nw; x++) {
@@ -529,17 +640,62 @@ END {
   f = WD SL "used.tsv"; printf "" > f
   for (x = 1; x <= nused; x++) print usedorder[x] "\t" usedwhy[usedorder[x]] > f
   f = WD SL "counts.txt"
-  print nshown + 0, matched + 0, unmatched + 0, nm + 0, nrec + 0, nw + 0, nmoved + 0, nen + 0, njoin + 0, nign + 0, ndyn + 0 > f
+  print nshown + 0, matched + 0, unmatched + 0, nm + 0, nrec + 0, nw + 0, nmoved + 0, nen + 0, njoin + 0, nign + 0, ndyn + 0, nopt1 + 0, nopt2 + 0 > f
 }
 AWK
+: > "$wd/docwant.tsv"
 NEWV="$shown" OUT="$out" WD="$wd" awk -f "$wd/report.awk" "$wd/sdk.tsv" "$wd/proj.tsv"
+
+# --- 4. The doc comments of the operations, records and members the report found (docwant.tsv), as plain text. ---
+cat > "$wd/docs.awk" <<'AWK'
+function clean(s) {
+  gsub(/<see cref="[^"]*"[ \t]*\/>/, "", s); gsub(/<\/?(c|para|summary|remarks|b|i|code|br|list|item|description)( [^<>]*)?\/?>/, "", s)
+  gsub(/&lt;/, "<", s); gsub(/&gt;/, ">", s); gsub(/&amp;/, "\\&", s)
+  gsub(/[ \t]+/, " ", s); sub(/^ /, "", s); sub(/ $/, "", s)
+  return s
+}
+# Prints each text once: many records repeat the same comment on the same member.
+function put(head, body) {
+  if (body in said) return
+  said[body] = 1; print head; print body; print ""
+}
+BEGIN { FS = "\t" }
+FILENAME == ARGV[1] { if ($1 == "O") wo[$2, $3] = $4; else if ($1 == "T") wt[$2] = 1; else wp[$2, $3] = $4; next }
+FNR == 1 { doc = ""; rel = FILENAME; gsub(/\\/, "/", rel); cls = rel; sub(/.*\//, "", cls); sub(/\.[^.]*$/, "", cls) }
+{ sub(/\r$/, "") }
+/^[ \t]*\/\/\// {
+  l = $0; sub(/^[ \t]*\/\/\/ ?/, "", l)
+  if (l ~ /<(param|returns|exception|typeparam)[ >]/) next
+  l = clean(l); if (l != "") doc = doc (doc == "" ? "" : "\n") "    " l
+  next
+}
+/^[ \t]*(\[|$)/ { next }
+{
+  if (doc != "") {
+    if ($0 ~ /[ \t](record|class)[ \t]/) { if (rel in wt) put("=== " cls "   (" rel ")", doc) }
+    else if (match($0, /[A-Za-z_][A-Za-z0-9_]*\(/)) {
+      n = substr($0, RSTART, RLENGTH - 1); if ((rel, n) in wo) put("=== " wo[rel, n] "." n "   (" rel ")", doc)
+    }
+    else { l = $0; sub(/[ \t]*(\{.*)?$/, "", l); sub(/.*[ \t]/, "", l); if ((rel, l) in wp) put("--- " cls "." l " (\"" wp[rel, l] "\")", doc) }
+  }
+  doc = ""
+}
+AWK
+{
+  echo "# What the SDK at $shown says about each operation your code calls (===), each record it sends or returns (===)"
+  echo "# and each member of those your code uses (---). A change with no build error is often written only here: a"
+  echo "# member left out of a list, a call to make in place of an old one, a limit, how a list is paged. A text that"
+  echo "# several members share is printed once."
+  echo
+  ( cd "$tree" && cut -f2 "$wd/docwant.tsv" | awk '!s[$0]++' | tr '\n' '\0' | xargs -0 awk -f "$wd/docs.awk" "$wd/docwant.tsv" )
+} > "$out/wire-docs.txt"
 
 # The SDK files found, into used-files.txt. Lines already there (yours, and their '#' notes) are kept.
 touch "$out/used-files.txt"
 awk -F '\t' 'FILENAME == ARGV[1] { sub(/\r$/, ""); have[$0]; next }
   NF && !($1 in have) { have[$1]; print "# " $2; print $1 }' "$out/used-files.txt" "$wd/used.tsv" >> "$out/used-files.txt"
 
-read -r n_routes n_matched n_unmatched n_ops n_rec n_wire n_moved n_enums n_join n_ign n_dyn < "$wd/counts.txt"
+read -r n_routes n_matched n_unmatched n_ops n_rec n_wire n_moved n_enums n_join n_ign n_dyn n_opt1 n_opt2 < "$wd/counts.txt"
 n_used=$(awk '{ sub(/\r$/, "") } NF && !/^#/ && !seen[$0]++ { n++ } END { print n + 0 }' "$out/used-files.txt")
 cat <<EOF
 sdk-wire-map: your code against $shown, read from $src; files in $out
@@ -554,6 +710,11 @@ Read each of these to the end, in parts if it is long. Never cut one short with 
                         $shown, or that it is gone
   4. wire-enums.txt     $n_enums enums those operations reach whose values your code has as strings: the values it has,
                         and the values it does NOT have. Each one it does not have is a row of the table (skill step 3)
+  5. wire-optional.txt  $n_opt1 members your code compares with a value, and $n_opt2 more it uses, that are NOT required at
+                        $shown: the API may leave them out and your code gets null with no error. For each in part 1,
+                        read the doc comment of the operations that return it, and make it a row of the table
+  6. wire-docs.txt      $(lines "$out/wire-docs.txt") lines: the SDK's doc comments on those operations, records and members. Each
+                        one that says something your code does not do today is a row of the table
 Check, then act:
   used-files.txt        $n_used SDK files. Add any file your code reaches that is missing, with a '#' reason line above it
   wire-dynamic.txt      $n_dyn lines of your code build or read JSON with no attribute to read a field name from (JObject,

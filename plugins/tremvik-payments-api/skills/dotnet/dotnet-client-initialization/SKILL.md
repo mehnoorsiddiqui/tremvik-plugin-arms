@@ -84,6 +84,24 @@ holds the access-token cache, so a fresh client starts with an empty cache and *
 first call**. Reuse one SDK client for the app's lifetime; construct per request only where credentials
 genuinely differ per request, and expect the token fetch.
 
+### A class of your own that holds the SDK client
+
+Register it as a singleton. `AddHttpClient<MyGateway>()`, `AddTransient` and `AddScoped` rebuild the class, and
+the SDK client inside it starts each time with an empty token cache.
+
+```csharp
+// not: services.AddHttpClient<MyGateway>();   // transient: a new SDK client, and new tokens, per request
+services.AddHttpClient("MyGateway", c => c.Timeout = Timeout.InfiniteTimeSpan)
+    .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
+    {
+        PooledConnectionLifetime = TimeSpan.FromMinutes(5)   // needed with a singleton: keeps DNS fresh
+        // carry over what the old registration set on its handler, such as a proxy
+    });
+
+services.AddSingleton(sp => new MyGateway(
+    sp.GetRequiredService<IHttpClientFactory>().CreateClient("MyGateway")));
+```
+
 ## Choosing the server / base URL
 
 Select the environment with `options.Environment = ServerEnvironment.{Environment}` — one constant per

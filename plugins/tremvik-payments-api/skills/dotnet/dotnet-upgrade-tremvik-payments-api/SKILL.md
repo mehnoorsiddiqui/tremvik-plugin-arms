@@ -43,7 +43,7 @@ Look at how the code you move calls Tremvik Payments API today: search its `.csp
 These names are used in every line below. Use full paths everywhere.
 
 - `<skill-dir>`: the folder that holds this SKILL.md.
-- `<new-tag>`: the SDK version you move to. If the person named none, use `3.1.0`, the version the companion skills of this plugin describe, and say so. For another version this skill and its scripts work the same, but a companion skill can name a member that version does not have: the file you opened at `<new-tag>` wins, and you report the difference. To list the versions: `git ls-remote --tags https://github.com/mehnoorsiddiqui/tremvik-payments-dotnet-sdk`.
+- `<new-tag>`: the SDK version you move to. If the person named none, use `3.1.1`, the version the companion skills of this plugin describe, and say so. For another version this skill and its scripts work the same, but a companion skill can name a member that version does not have: the file you opened at `<new-tag>` wins, and you report the difference. To list the versions: `git ls-remote --tags https://github.com/mehnoorsiddiqui/tremvik-payments-dotnet-sdk`.
 - `<project>`: the folder of the code you move. Add one more `--project` for each other folder that calls the API, including the test project.
 - `<out>`: a new folder in the system temp directory, outside the project. Use the same `<out>` for every script line of this task, every time you run one.
 
@@ -103,19 +103,16 @@ Write both as the first lines of the table of step 3. If nothing you can read sa
 
 **The same.** The move changes how your code calls the API, not what the API does. Write "same API version" under *How I compared the versions* and go to step 2. What can now come back differently is then only what the SDK's types are stricter about than your code was: a member the SDK marks required, an enum value your code never handled.
 
-**Different.** The API also changes under your code: fields are renamed, operations are removed, values are added. The wire map shows only the new side, so a renamed field shows there as "NO member", or as a member of some other record. Compare with the SDK version that calls the API version your code calls:
+**Different.** The API also changes under your code: fields are renamed, operations are removed, values are added or left out. Do not look for what happened between the two versions: do not run the step 1A line, and do not compare SDK versions. Your code can come from any API version, and there may be no SDK for it. What counts is what your code does today and what the SDK does at `<new-tag>`. Compare those two directly:
 
-1. List the SDK's versions: `git -C <out>/sdk-src tag --list`.
-2. See which API version a tag calls: `git -C <out>/sdk-src grep -h "string BaseUrl " <tag> -- src/TremvikPaymentsApi/Servers`. `<old-tag>` is the newest tag whose version segment is yours.
-3. Run the step 1A line with `--old <old-tag>` in place of `--package TremvikPaymentsSDK`, and the same `<out>`. It keeps the SDK files the wire map listed and writes the diff script's files for them.
-
-If no tag calls your API version, write "no SDK version for the old API version" under *How I compared the versions*. That is not a failure, and not a reason to stop or to skip a step.
+- the wire map's files put your code beside the SDK at `<new-tag>`. A renamed field shows there as "NO member", or as a member of some other record;
+- `wire-docs.txt` says how each operation behaves at `<new-tag>`: what it leaves out, what to call instead, which header or limit it needs.
 
 ## 2. Read everything the script wrote
 
 Each script prints a summary that lists its files under "Read". Read each file to its last line, in parts if it is long.
 
-### The diff script's files (entry A, and entry B when an old SDK version was compared)
+### The diff script's files (entry A)
 
 1. `used-diff.txt` — code changes in the SDK files your code uses.
 2. `removed-used.txt` — things your code uses that the new version removes.
@@ -141,6 +138,8 @@ To see a declaration with its doc comment at either version, run the `git -C <re
 2. `wire-records.txt` — each SDK record those operations send or return that your code reaches, member by member, with your own declaration beside it. The marks (`=`, `+`, `!`, `.`) are explained at the top of the file. A `!` line is a required member your code has no field for.
 3. `wire-moved.txt` — each field name your code uses that is on none of those records: where the SDK has it now, or that no member has it any more.
 4. `wire-enums.txt` — each enum those operations reach, when your code has one of its values as a string: the values your code has, and the values it does NOT have.
+5. `wire-optional.txt` — each member your code uses that the SDK does NOT mark required. On a record you receive, the API may leave it out, and your code then gets null with no error and no build break. Part 1 lists the ones your code compares with a value (with `==`, `!=` or `Equals`, or an enum value it has as a string); part 2 lists the rest.
+6. `wire-docs.txt` — what the SDK's doc comments say about each operation your code calls, each record it sends or returns, and each member your code uses. The other files show names and types. This one says what they mean, and a change that still compiles is often written only here.
 
 Then do these checks:
 
@@ -149,11 +148,13 @@ Then do these checks:
   - *A route is wrong.* A route marked `~~` is a string your code joins with others. If it is one piece of a longer route, the operations listed under it are not the ones your code calls, and they put records in `wire-records.txt` that your code never touches. Write the whole route in `wire-routes-in.txt`, and the piece in `<out>/wire-routes-ignore.txt`, as the file prints it. Do the same for a string that is not a call of this API at all.
   - *A route has "NO operation".* Your call works today, so find out which of these it is and write it in the table:
     1. The API version stays the same (step 1B-3): the API still serves the route and the SDK does not cover it. Keep your HTTP call as it is, and list it under *HTTP calls I kept, and why*.
-    2. The API version changes, and `<old-tag>` has an operation on the route (`git -C <out>/sdk-src grep -n "<a fixed part of the route>" <old-tag> -- src/TremvikPaymentsApi/Api`): the new version removed or moved it. Replace it in step 7.
-    3. The API version changes, and no SDK version has the route, or there is no `<old-tag>`: the SDK cannot tell you whether the new API version still serves it. Keep the call on the base URL it uses today, list it under *HTTP calls I kept, and why*, and say that nothing checked it against the new API version. Do not make a working call fail on a guess.
+    2. The API version changes, and another operation at `<new-tag>` gives the result your code relies on: replace the call in step 7. Look in `wire-docs.txt` first, where the SDK often says that an operation is gone and what takes its place. Then read the doc comments of the operations `wire-routes.txt` lists under the route.
+    3. The API version changes, and no operation at `<new-tag>` gives that result: the SDK cannot tell you whether the new API version still serves the route. Keep the call on the base URL it uses today, list it under *HTTP calls I kept, and why*, and say that nothing checked it against the new API version. Do not make a working call fail on a guess.
 - **B2. Field names.** The script reads `[JsonProperty("...")]`, `[JsonPropertyName("...")]` and `[DataMember(Name = "...")]`. `wire-dynamic.txt` lists the lines of your code that build or read JSON another way (`JObject`, `JsonNode`, `JsonElement`, an anonymous object); a string template is not listed, so look for those yourself. Write each field name those lines send or read in `<out>/wire-names.txt` and run the same line again. The lines stay listed: you are done when each of their field names is in `wire-names.txt`.
-- **B3. `used-files.txt`.** Do A1. If you compared an old SDK version (step 1B-3), run the step 1A line again after each new run of the wire-map line, so that the diff files cover the files it added.
+- **B3. `used-files.txt`.** Do A1, with the wire-map line.
 - **B4. `wire-enums.txt`.** A value your code does not have is either new, or one your code never handled. Either can come back now. For an enum your code reads, each such value is a row of the table. For a listed enum your code never reads (it shares a word such as `pending` with one your code does read), write one row: "not read by this code".
+- **B5. `wire-optional.txt`.** For each member in part 1, open every operation that returns its record and read the operation's doc comment under `<out>/sdk-new`. It may say that this operation leaves the member out (a list that returns summaries, a field set only in some states) and how to get the value another way: another operation, a filter, a read of one item. When the member can be missing where your code reads it, a fallback in your code (`??`, the first item, a default) silently picks something else. Each member in part 1 is a row of the table. For part 2, check what your code does when the member is null, and add a row for each one where null changes what your code does.
+- **B6. `wire-docs.txt`.** Read the text of each operation, then of its records and members, beside the code of yours that makes the call or reads the answer. Add a row for each sentence that says something your code does not do today: a value this call leaves out and where to get it, another call to make first or afterwards, a header or a limit, how the list is paged, a result that is not final yet. In "What can now come back", write what your code would do if you left it as it is. Do not write "same as before" for it unless you traced it (step 6).
 
 To see a declaration with its doc comment, open the file under `<out>/sdk-new`.
 
@@ -175,6 +176,7 @@ Entry A: add one row for each of these too:
 Entry B: add one row for each of these too, whether or not a script file names it. Your code did each of them by hand, and the SDK now does it or needs it set:
 
 - credentials, and how a token is obtained and renewed;
+- how the class that holds the SDK client is registered: it must live as long as the app, or the SDK's tokens are lost on every request (`dotnet-client-initialization`, *A class of your own that holds the SDK client*);
 - the base URL and its version segment, also where a URL is stored (settings, config, a database row);
 - what your code reads from an error response, for each status it handles;
 - retries, timeout and cancellation, also the ones a handler or a policy around your HTTP client adds (a `DelegatingHandler`, Polly): kept beside the SDK's own retries, they multiply the attempts;
@@ -191,7 +193,7 @@ Use these columns:
 ```
 
 - Entry A: fill each row from `used-diff.txt`, `removed-used.txt`, `limits-used.txt` and `enum-values.txt`.
-- Entry B: fill "New" from `wire-records.txt`, `wire-moved.txt` and `wire-enums.txt`, and "Old" from your own code at the place the script names. Add what the diff files say when an old SDK version was compared.
+- Entry B: fill "New" from `wire-records.txt`, `wire-moved.txt`, `wire-enums.txt`, `wire-optional.txt` and `wire-docs.txt`, and "Old" from your own code at the place the script names.
 - "What can now come back" means: missing, null, an empty list, or a new enum value. Write "none" if nothing.
 - "Source" names the script file and the line the row came from (`wire-enums.txt:34`), or the SDK file you opened. A row with no source is a guess.
 - Every cell must be filled. A table in your head does not count.
@@ -305,17 +307,23 @@ Test:     feed in the new value; assert the message tells them what to do
 
 ## 7. Replace what the new version removed
 
-For each entry in `removed-used.txt`, each "NO operation" in `wire-routes.txt` that check B1 found to be removed or moved, each "NO member" in `wire-moved.txt`, and anything else your code uses that is gone:
+For each entry in `removed-used.txt`, each "NO operation" in `wire-routes.txt` that check B1 says to replace, each "NO member" in `wire-moved.txt`, and anything else your code uses that is gone:
 
 1. **Purpose.** Write what your code used it for, as the result the caller relies on. Not the SDK member's name.
-2. **Search.** Look for what gives that result in the new version, in this order:
+2. **Search.** Look for what gives that result in the new version, in this order (entry B has no diff files: read `wire-docs.txt` in place of `doc-diff.txt`, and skip `removed-used.txt`, `used-diff.txt`, `added.txt` and `removed.txt`):
    - `doc-diff.txt`, which you read in step 2: go back to the comments the new version added on the type, on the operation and on the operations beside it. That is where the SDK says a member was renamed, where a value moved to, or which operations take the place of a removed one;
    - the entry in `removed-used.txt`: the old doc comment or `[Obsolete]` message often names the replacement, and it lists members the same file adds. A member listed there with the same type and the same doc comment as the removed one is a rename;
    - members the new version adds to models your code still uses (`used-diff.txt`, or the `!` and `.` lines of `wire-records.txt`);
    - every operation of the controller that lost it, and of controllers that work on the same records, including new ones in `added.txt` and the ones `wire-routes.txt` lists under the route. Read their doc comments. Check `removed.txt` for what went with it.
 
    Keep the command you searched with.
-3. **Replace.** If you find it, rewrite only the body of your method. The method, its signature, its callers and its tests stay. If several candidates fit, compare them. Prefer the one that gives the result in the same call and leaves the records in the same end state as before. A candidate that needs later calls to finish, or leaves pending what the old code completed, changes the method's behaviour. Report which you picked and why. Use a new member only to replace something removed.
+3. **Replace.** If you find it, keep the promise and rebuild the request:
+   - **Promise.** The promise is the result you wrote in point 1. Your method still delivers it. The method, its signature and its callers stay, and so do its tests: change a test only where it asserts the old request.
+   - **Request.** Build the request from the new operation's doc comments and the doc comments of its request members. For each value the old call sent, and each member of the new request, decide: send it, change it, or leave it out. A value your method receives is an input to that decision; it is not a reason to send it.
+   - **Cases.** List the states the record can be in when your method runs, including changes made outside your code (in the provider's dashboard, or by another system). Check that the request is right in each state.
+   - **Test.** If the project has tests, add one for each case where the new request differs from the old one. Assert what is sent and the result your method returns.
+
+   If several candidates fit, compare them. Prefer the one that gives the result in the same call and leaves the records in the same end state as before. A candidate that needs later calls to finish, or leaves pending what the old code completed, changes the method's behaviour. Report which you picked and why. Use a new member only to replace something removed.
 4. **Nothing found.** Keep the method. Make it fail the same way your code already reports a provider failure. Report the lost behaviour and the search that found nothing. For a removed model member with no replacement, delete the code that sets it, and change a test only where it asserts that member.
 
 These are defects:
