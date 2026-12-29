@@ -383,7 +383,9 @@ await foreach ({PageResponse} page in
         Process(item);
 
     if (++pages >= MaxPages)
-        break;          // or log + throw: silently truncating a result set is its own defect
+        throw new InvalidOperationException($"Stopped after {MaxPages} pages: the result is not complete.");
+        // Never a bare `break` here: a list cut short that looks complete is a wrong answer. To return what
+        // you have, return it as a partial result that says so (see below).
 }
 ```
 
@@ -413,7 +415,7 @@ one that matches the use case; a page cap is the cheapest and is never wrong:
 
 | bound | use when | shape |
 |---|---|---|
-| **page cap** | always — the backstop | `if (++pages >= MaxPages) break;` |
+| **page cap** | always — the backstop | `if (++pages >= MaxPages) throw ...;` (or return a partial result that says so; never a bare `break`) |
 | **item cap** | the caller wants "the first N" | `if (results.Count >= max) break;` |
 | **deadline** | the call sits behind a request timeout | `cts.CancelAfter(TimeSpan.FromSeconds(20))` and pass its token |
 | **no-progress guard** | cursor/offset paging | stop if the cursor or offset did not change between pages |
